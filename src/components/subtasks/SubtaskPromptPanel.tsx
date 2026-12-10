@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   MessageSquareText,
   Plus,
+  RefreshCw,
   Trash2,
   X,
   ZoomIn,
@@ -107,6 +108,7 @@ export function SubtaskPromptPanel({
   const [uploadingIds, setUploadingIds] = useState<Set<string>>(new Set());
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [showMergedPopup, setShowMergedPopup] = useState(false);
   const [copiedMerged, setCopiedMerged] = useState(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -183,6 +185,30 @@ export function SubtaskPromptPanel({
     setItems(next);
     onItemsChange?.(next);
     setSelectedIds((current) => current.filter((id) => next.some((item) => item.id === id)));
+  }
+
+  const canRefresh = !isRefreshing && saveStatus !== "saving" && saveStatus !== "error" && uploadingIds.size === 0;
+
+  async function refreshItems() {
+    if (!canRefresh) return;
+    const currentItems = itemsRef.current;
+    setIsRefreshing(true);
+    try {
+      const latestItems = await subtaskService.getPromptItems(subtaskId);
+      if (itemsRef.current !== currentItems) return;
+      hasEditedRef.current = true;
+      replaceItems(latestItems);
+      setSaveStatus("idle");
+      notify({ type: "success", title: "Đã tải lại Prompt" });
+    } catch (error) {
+      notify({
+        type: "error",
+        title: "Không thể tải lại Prompt",
+        description: getErrorMessage(error, "Vui lòng thử lại."),
+      });
+    } finally {
+      setIsRefreshing(false);
+    }
   }
 
   function persist(next: SubtaskPromptItem[]) {
@@ -418,6 +444,16 @@ export function SubtaskPromptPanel({
             >
               <Plus className="h-4 w-4" />
               {detailId ? "Thêm Prompt" : "Thêm yêu cầu"}
+            </button>
+            <button
+              type="button"
+              onClick={refreshItems}
+              disabled={!canRefresh}
+              aria-busy={isRefreshing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-3 text-sm font-semibold text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw aria-hidden="true" className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+              {isRefreshing ? "Đang tải..." : "Tải lại"}
             </button>
             {selectedItems.length > 0 && (
               <button
