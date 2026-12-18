@@ -3,7 +3,7 @@
 import { updateVisibleSubtaskPage } from "@/lib/subtask-list-update";
 
 import { useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
   ArrowLeft,
@@ -90,6 +90,8 @@ export function SubtaskListClient({
 }: SubtaskListClientProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const createFromLink = searchParams.get("create") === "1";
   const { confirm, notify } = useFeedback();
   const cache = useSessionDataCache();
   const splitView = useSplitView();
@@ -113,7 +115,16 @@ export function SubtaskListClient({
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [grouped, setGrouped] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [formModal, setFormModal] = useState<FormModalState>(null);
+  const [selectedForm, setFormModal] = useState<FormModalState>(null);
+  const formModal: FormModalState = selectedForm ?? (createFromLink ? { mode: "create" } : null);
+  const closeForm = () => {
+    setFormModal(null);
+    if (createFromLink) {
+      const params = new URLSearchParams(searchParams);
+      params.delete("create");
+      router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
+    }
+  };
   const [quickView, setQuickView] = useState<QuickViewState>(null);
   const [reportDrawer, setReportDrawer] = useState<Subtask | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -865,10 +876,10 @@ return (
           projects={projects}
           workTasks={workTasks}
           members={members}
-          onClose={() => setFormModal(null)}
+          onClose={closeForm}
           onSaved={(saved) => {
             const isEdit = formModal?.mode === "edit";
-            setFormModal(null);
+            closeForm();
             setSubtaskPage((previous) => {
               const currentItems = previous?.items ?? [];
               const currentTotal = previous?.total ?? 0;

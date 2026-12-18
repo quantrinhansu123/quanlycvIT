@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BarChart3, List, RefreshCw } from "lucide-react";
+import { BarChart3, List, Plus, RefreshCw } from "lucide-react";
 import { apiClient } from "@/services/api-client";
 import { getAppDateKey } from "@/lib/utils";
 import { formatSessionDuration } from "@/lib/task-time-sessions";
@@ -68,9 +68,14 @@ export default function DailyWorkPage() {
             <h1 className="text-xl font-bold text-gray-900">Danh sách công việc theo ngày</h1>
             <p className="mt-1 text-sm text-gray-500">Tổng hợp thời gian thực làm theo ngày, gán cho người phụ trách Task/chi tiết.</p>
           </div>
-          <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm disabled:opacity-50">
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Làm mới
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm disabled:opacity-50">
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Làm mới
+            </button>
+            <Link href="/quan-ly-cong-viec/danh-sach-task?create=1" className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
+              <Plus className="h-4 w-4" /> Thêm mới
+            </Link>
+          </div>
         </div>
         <div className="flex flex-wrap items-end gap-4 rounded-xl border border-gray-200 bg-white p-4">
           <label className="flex flex-col gap-1.5 text-sm text-gray-600">Từ ngày<input type="date" value={start} max={end} onChange={(event) => setStart(event.target.value)} className={fieldClass} /></label>
@@ -128,7 +133,7 @@ export default function DailyWorkPage() {
           <table className="w-full min-w-[1000px] text-left text-sm">
             <caption className="sr-only">Công việc và tổng giờ làm theo ngày, nhân sự</caption>
             <thead className="border-b border-gray-200 bg-gray-50 text-gray-600"><tr>
-              <th scope="col" className="w-32 px-4 py-3">Ngày</th><th scope="col" className="w-52 px-4 py-3">Nhân sự</th><th scope="col" className="px-4 py-3">Các công việc (Task)</th><th scope="col" className="min-w-72 px-4 py-3">Task chi tiết</th><th scope="col" className="w-44 px-4 py-3 text-right">Tổng giờ làm</th>
+              <th scope="col" className="w-32 px-4 py-3">Ngày</th><th scope="col" className="w-52 px-4 py-3">Nhân sự</th><th scope="col" className="whitespace-nowrap px-4 py-3">Các công việc (Task)</th><th scope="col" className="min-w-72 px-4 py-3">Task chi tiết</th><th scope="col" className="w-44 px-4 py-3 text-right">Tổng giờ làm</th>
               <th scope="col" className="w-44 px-4 py-3 text-right">Tổng giờ thực tế</th>
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
