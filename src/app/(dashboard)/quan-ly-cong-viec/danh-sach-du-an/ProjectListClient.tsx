@@ -38,7 +38,7 @@ interface ProjectListClientProps {
   accountId: string;
   accountRole: AccountRole;
   initialProjects: ProjectPageResult;
-  initialMembers: ProjectMember[];
+  initialPageSize: number;
 }
 
 function matchesProjectSearch(project: Project, search: string): boolean {
@@ -88,7 +88,7 @@ function buildOptimisticProject(
   };
 }
 
-export function ProjectListClient({ accountId, accountRole, initialProjects, initialMembers }: ProjectListClientProps) {
+export function ProjectListClient({ accountId, accountRole, initialProjects, initialPageSize }: ProjectListClientProps) {
   const router = useRouter();
   const { confirm, notify } = useFeedback();
   const cache = useSessionDataCache();
@@ -99,7 +99,7 @@ export function ProjectListClient({ accountId, accountRole, initialProjects, ini
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [modalState, setModalState] = useState<ModalState>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(initialPageSize);
   const [page, setPage] = useState(1);
   const [, startTransition] = useTransition();
 
@@ -130,14 +130,13 @@ export function ProjectListClient({ accountId, accountRole, initialProjects, ini
   const loading = listStatus === "loading";
   const error = listStatus === "error";
 
-  const directoryKey = readOnly
+  const directoryKey = readOnly || !modalState
     ? null
     : buildCacheKey({ accountId, role: accountRole, resource: CACHE_RESOURCE.directoryMembers });
-  const { data: membersData, error: directoryError } = useSessionQuery<ProjectMember[]>({
+  const { data: membersData, error: directoryError, refresh: refreshMembers } = useSessionQuery<ProjectMember[]>({
     key: directoryKey,
     fetcher: (signal) => projectService.getDirectory({ signal }),
     ttl: CACHE_TTL.directory,
-    initialData: readOnly ? undefined : initialMembers,
   });
   const members = membersData ?? [];
 
@@ -427,7 +426,7 @@ export function ProjectListClient({ accountId, accountRole, initialProjects, ini
         )}
       </div>
 
-      {modalState && !readOnly && (
+      {modalState && !readOnly && (membersData ? (
         <ProjectFormModal
           mode={modalState.mode}
           project={modalState.mode === "edit" ? modalState.project : undefined}
@@ -435,7 +434,19 @@ export function ProjectListClient({ accountId, accountRole, initialProjects, ini
           onClose={() => setModalState(null)}
           onSave={saveProject}
         />
-      )}
+      ) : (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/45 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="project-directory-title" className="w-full max-w-sm space-y-4 rounded-xl bg-white p-5 shadow-lg">
+            <h2 id="project-directory-title" className="font-semibold">
+              {directoryError ? "Không thể tải danh sách nhân sự" : "Đang tải danh sách nhân sự…"}
+            </h2>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setModalState(null)}>Đóng</Button>
+              {Boolean(directoryError) && <Button onClick={refreshMembers}>Thử lại</Button>}
+            </div>
+          </section>
+        </div>
+      ))}
     </div>
   );
 }

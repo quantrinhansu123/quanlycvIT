@@ -89,6 +89,11 @@ export const NAV_ITEMS: NavItem[] = [
         icon: CalendarDays,
       },
       {
+        label: "Nhật ký công việc",
+        href: "/quan-ly-cong-viec/nhat-ky-cong-viec",
+        icon: Clock3,
+      },
+      {
         label: "Bảng Kanban",
         href: "/quan-ly-cong-viec/bang-kanban",
         icon: Kanban,
@@ -131,6 +136,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   "danh-sach-cong-viec": "Danh sách công việc",
   "danh-sach-task": "Danh sách Task",
   "cong-viec-theo-ngay": "Công việc theo ngày",
+  "nhat-ky-cong-viec": "Nhật ký công việc",
   "bang-kanban": "Bảng Kanban",
   "quy-trinh": "Quy trình",
   "ban-giao": "Bàn giao",

@@ -12,6 +12,19 @@ export interface DailyWorkTask {
   detailTitles?: Record<string, string>;
 }
 
+export interface WorkJournalTask extends DailyWorkTask {
+  detailDescriptions?: Record<string, string>;
+  workTitle: string;
+  projectName: string;
+}
+
+export interface WorkJournalData {
+  tasks: WorkJournalTask[];
+  employeeNames: Record<string, string>;
+  accountId: string;
+  ownOnly: boolean;
+}
+
 export interface DailyWorkRow {
   date: string;
   employeeId: string;

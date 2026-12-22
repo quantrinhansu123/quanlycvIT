@@ -1,24 +1,25 @@
 import { ApiException, apiSuccess, handleApiError, throwDatabaseError } from "@/lib/api/response";
 import { createApiSupabaseClient } from "@/lib/supabase/api";
 import { requireRequestAccount } from "@/lib/supabase/authorization";
-import { dailyWorkRows, type DailyWorkTask } from "@/lib/daily-work";
+import { dailyWorkRows, type DailyWorkTask, type WorkJournalData, type WorkJournalTask } from "@/lib/daily-work";
 import type { SubtaskTimeRecord } from "@/types/subtask";
 import { decodeHandoverContent } from "@/lib/handover";
 import { existingDetailTimeRecords } from "@/lib/task-time-sessions";
 
-function detailTitlesFrom(task: { mo_ta: string | null; cap_nhat_bo_sung: unknown; ban_giao_noi_dung: string | null }): Record<string, string> {
+function detailTitlesFrom(task: { mo_ta: string | null; cap_nhat_bo_sung: unknown; ban_giao_noi_dung: string | null }, existingOnly = false): Record<string, string> {
   const titles: Record<string, string> = {};
   const descriptionTitle = (value: unknown) => typeof value === "string"
     ? value.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.replace(/^#{1,6}\s+/, "").slice(0, 120) || "Chi tiết chưa có tên"
     : "Chi tiết chưa có tên";
-  titles.initial = descriptionTitle(task.mo_ta);
+  const handover = decodeHandoverContent(task.ban_giao_noi_dung);
+  if (!existingOnly || !handover.initialDeleted) titles.initial = descriptionTitle(task.mo_ta);
   if (Array.isArray(task.cap_nhat_bo_sung)) {
     for (const entry of task.cap_nhat_bo_sung) {
       if (entry && typeof entry.id === "string") titles[entry.id] = descriptionTitle(entry.description);
     }
   }
-  for (const [id, title] of Object.entries(decodeHandoverContent(task.ban_giao_noi_dung).titles ?? {})) {
-    if (title) titles[id] = title;
+  for (const [id, title] of Object.entries(handover.titles ?? {})) {
+    if (title && (!existingOnly || Object.hasOwn(titles, id))) titles[id] = title;
   }
   return titles;
 }
@@ -89,14 +90,18 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const start = params.get("start") ?? "";
     const end = params.get("end") ?? "";
+    const journal = params.get("view") === "journal";
     if (!validDate(start) || !validDate(end) || start > end || Date.parse(end) - Date.parse(start) > 365 * 86_400_000) {
       throw new ApiException("Chọn khoảng ngày hợp lệ, tối đa 366 ngày.", 400);
     }
-    const tasks: DailyWorkTask[] = [];
+    const tasks: WorkJournalTask[] = [];
+    const parentSelect = journal
+      ? ",parent_work_task:cong_viec!task_cong_viec_id_fkey(ten_cv,parent_project:du_an!cong_viec_du_an_id_fkey(ten_da))"
+      : "";
     // Read all pages so the database row limit cannot silently truncate totals.
     for (let offset = 0; ; offset += 500) {
       let query = supabase.from("task")
-        .select(`id,ten_task,time_records,mo_ta,cap_nhat_bo_sung,ban_giao_noi_dung,task_phu_trach${access.role === "member" ? "!inner" : ""}(tai_khoan_id,la_chinh)`)
+        .select(`id,ten_task,time_records,mo_ta,cap_nhat_bo_sung,ban_giao_noi_dung,task_phu_trach${access.role === "member" ? "!inner" : ""}(tai_khoan_id,la_chinh)${parentSelect}`)
         .order("id").range(offset, offset + 499);
       if (access.role === "member") query = query.eq("task_phu_trach.tai_khoan_id", access.id);
       const { data, error } = await query;
@@ -108,6 +113,7 @@ export async function GET(request: Request) {
         mo_ta: string | null;
         cap_nhat_bo_sung: unknown;
         ban_giao_noi_dung: string | null;
+        parent_work_task?: { ten_cv: string; parent_project: { ten_da: string } | null } | null;
         task_phu_trach?: { tai_khoan_id: string; la_chinh?: boolean | null }[] | null;
       }[];
       tasks.push(...page.map((task) => ({
@@ -116,9 +122,34 @@ export async function GET(request: Request) {
         records: existingDetailTimeRecords(recordsFrom(task.time_records), Array.isArray(task.cap_nhat_bo_sung) ? task.cap_nhat_bo_sung : [], decodeHandoverContent(task.ban_giao_noi_dung).initialDeleted),
         assigneeIds: taskAssigneeIds(task.task_phu_trach),
         detailAssignees: detailAssigneesFrom(task.ban_giao_noi_dung),
-        detailTitles: detailTitlesFrom(task),
+        detailTitles: detailTitlesFrom(task, journal),
+        ...(journal ? {
+          detailDescriptions: Object.fromEntries([
+            ...(!decodeHandoverContent(task.ban_giao_noi_dung).initialDeleted ? [["initial", task.mo_ta ?? ""]] : []),
+            ...(Array.isArray(task.cap_nhat_bo_sung) ? task.cap_nhat_bo_sung : []).flatMap((entry) =>
+              entry && typeof entry.id === "string" && typeof entry.description === "string"
+                ? [[entry.id, entry.description]]
+                : [],
+            ),
+          ]),
+        } : {}),
+        workTitle: task.parent_work_task?.ten_cv ?? "",
+        projectName: task.parent_work_task?.parent_project?.ten_da ?? "",
       })));
       if (page.length < 500) break;
+    }
+    if (journal) {
+      const ids = [...new Set(tasks.flatMap((task) => [
+        ...(task.assigneeIds ?? []),
+        ...task.records.map((record) => record.actorId ?? ""),
+      ]).filter((id) => UUID_RE.test(id)))];
+      const employeeNames: Record<string, string> = {};
+      for (let offset = 0; offset < ids.length; offset += 200) {
+        const { data, error } = await supabase.from("tai_khoan").select("id,ten_nv").in("id", ids.slice(offset, offset + 200));
+        throwDatabaseError(error);
+        for (const account of data ?? []) employeeNames[account.id] = account.ten_nv;
+      }
+      return apiSuccess<WorkJournalData>({ tasks, employeeNames, accountId: access.id, ownOnly: access.role === "member" });
     }
     const resolvedTasks = await resolveAssigneeRefs(supabase, tasks);
     const now = Date.now();

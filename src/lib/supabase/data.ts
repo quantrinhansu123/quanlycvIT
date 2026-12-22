@@ -929,30 +929,23 @@ export async function listProjectsPage(
   }
 
   const select = filters.lite ? PROJECT_DASHBOARD_SELECT : PROJECT_LIST_SELECT;
-  const applyProjectFilters = (query: any) => {
-    let next = query;
-    const term = filters.search?.trim();
-    if (term) {
-      const safeTerm = term.replace(/[,().%_]/g, " ").trim();
-      if (safeTerm) next = next.or(`ten_da.ilike.%${safeTerm}%,ma_da.ilike.%${safeTerm}%`);
-    }
-    if (projectIdsFromManagers) next = next.in("id", projectIdsFromManagers);
-    return next;
-  };
-
+  let query = supabase.from("du_an").select(select, { count: "exact" });
+  const safeTerm = filters.search?.trim().replace(/[,().%_]/g, " ").trim();
+  if (safeTerm) query = query.or(`ten_da.ilike.%${safeTerm}%,ma_da.ilike.%${safeTerm}%`);
+  if (projectIdsFromManagers) query = query.in("id", projectIdsFromManagers);
   const { from, to } = pageRange(filters.page, filters.pageSize);
-  const [pageResult, countResult] = await Promise.all([
-    applyProjectFilters(
-      supabase.from("du_an").select(select).order("created_at", { ascending: false })
-    ).range(from, to),
-    applyProjectFilters(
-      supabase.from("du_an").select("id", { count: "exact", head: true })
-    ),
-  ]);
-  throwDatabaseError(pageResult.error);
-  throwDatabaseError(countResult.error);
-  const items = hydrateProjects((pageResult.data ?? []) as unknown as ProjectRow[]);
-  return { items, total: countResult.count ?? 0 };
+  const { data, count, error } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(from, to);
+  if (from > 0 && error?.code === "PGRST103") {
+    const firstPage = await query.range(0, 0);
+    throwDatabaseError(firstPage.error);
+    return { items: [], total: firstPage.count ?? 0 };
+  }
+  throwDatabaseError(error);
+  const items = hydrateProjects((data ?? []) as unknown as ProjectRow[]);
+  return { items, total: count ?? 0 };
 }
 
 export async function getProject(
@@ -2278,6 +2271,15 @@ async function appendSubtaskTimeRecordAt(
   detailId: string,
   at: string
 ): Promise<SubtaskTimeRecord[] | null> {
+  return appendSubtaskTimeRecords(supabase, id, actorId, [{ type, detailId, at }]);
+}
+
+export async function appendSubtaskTimeRecords(
+  supabase: ApiSupabaseClient,
+  id: string,
+  actorId: string,
+  entries: Omit<SubtaskTimeRecord, "id" | "actorId">[],
+): Promise<SubtaskTimeRecord[] | null> {
   const { data: task, error: readError } = await supabase
     .from("task")
     .select("time_records,cap_nhat_bo_sung,ban_giao_noi_dung")
@@ -2286,38 +2288,35 @@ async function appendSubtaskTimeRecordAt(
   throwDatabaseError(readError);
   if (!task) return null;
   const records = normalizeSubtaskTimeRecords(task.time_records);
-  if (detailId === "initial" && decodeHandover(task.ban_giao_noi_dung, null).initialDeleted) {
-    throw new ApiException("Chi tiết Task không hợp lệ.", 409);
-  }
-  if (detailId !== "initial") {
-    const updates = Array.isArray(task.cap_nhat_bo_sung) ? task.cap_nhat_bo_sung as { id?: unknown }[] : [];
-    if (!updates.some((entry) => entry?.id === detailId)) {
+  const updates = Array.isArray(task.cap_nhat_bo_sung) ? task.cap_nhat_bo_sung as { id?: unknown }[] : [];
+  const detailIds = new Set(updates.map((entry) => entry?.id));
+  if (!decodeHandover(task.ban_giao_noi_dung, null).initialDeleted) detailIds.add("initial");
+  const latest = new Map(records.map((record) => [record.detailId, record.type]));
+  for (const entry of entries) {
+    const { detailId, type } = entry;
+    if (!detailIds.has(detailId)) {
       throw new ApiException("Chi tiết Task không hợp lệ.", 409);
     }
+    const lastType = latest.get(detailId);
+    if ((type === "start" && lastType === "start") ||
+        (type === "pause" && lastType !== "start") ||
+        (type === "end" && lastType !== "start" && lastType !== "pause")) {
+      throw new ApiException("Mốc thời gian không hợp lệ theo trạng thái hiện tại.", 409);
+    }
+    latest.set(detailId, type);
   }
-  const lastType = records.filter((record) => record.detailId === detailId).at(-1)?.type;
-  const invalid =
-    (type === "start" && lastType !== undefined && lastType !== "pause" && lastType !== "end") ||
-    (type === "pause" && lastType !== "start") ||
-    (type === "end" && lastType !== "start" && lastType !== "pause");
-  if (invalid) {
-    throw new ApiException("Mốc thời gian không hợp lệ theo trạng thái hiện tại.", 409);
-  }
-  const nextRecords: SubtaskTimeRecord[] = [...records, {
-    id: crypto.randomUUID(),
-    type,
-    detailId,
-    at,
-    actorId,
-  }];
-  const { data, error } = await supabase
+  const previousRecords = Array.isArray(task.time_records) ? task.time_records : [];
+  const nextRecords = [...previousRecords, ...entries.map((entry) => ({ ...entry, id: crypto.randomUUID(), actorId }))];
+  const update = supabase
     .from("task")
     .update({ time_records: nextRecords })
-    .eq("id", id)
-    .select("time_records")
-    .maybeSingle();
+    .eq("id", id);
+  const unchanged = task.time_records === null
+    ? update.is("time_records", null)
+    : update.eq("time_records", JSON.stringify(task.time_records));
+  const { data, error } = await unchanged.select("time_records").maybeSingle();
   throwDatabaseError(error);
-  if (!data) return null;
+  if (!data) throw new ApiException("Dữ liệu thời gian đã thay đổi. Vui lòng tải lại và thử lại.", 409);
   return normalizeSubtaskTimeRecords(data.time_records);
 }
 
@@ -2337,6 +2336,7 @@ function normalizeSubtaskTimeRecords(value: unknown): SubtaskTimeRecord[] {
       type: entry.type,
       at: entry.at,
       ...(typeof entry.actorId === "string" ? { actorId: entry.actorId } : {}),
+      ...(typeof entry.workContent === "string" ? { workContent: entry.workContent } : {}),
     }];
   });
 }

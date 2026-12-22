@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
+import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   Table as TableIcon,
+  Trash2,
   ListChecks,
 } from "lucide-react";
 import { projectService } from "@/services/project-service";
@@ -136,6 +137,7 @@ export function TaskListClient({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [formModal, setFormModal] = useState<FormModalState>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deleteInProgress = useRef(false);
   const [pageSize, setPageSize] = useState(50);
   const [page, setPage] = useState(1);
   const [, startTransition] = useTransition();
@@ -288,47 +290,63 @@ export function TaskListClient({
     );
   }
 
-  async function handleDelete(task: WorkTask) {
-    if (readOnly || deletingId) return;
-    const confirmed = await confirm({
-      title: "Xóa công việc?",
-      description: `Công việc “${task.title}” và các task trực thuộc sẽ bị xóa. Hành động này không thể hoàn tác.`,
-      confirmLabel: "Xóa công việc",
-      tone: "danger",
-    });
-    if (!confirmed) return;
+  const selectedTasks = optimisticTasks.filter((task) => task.status !== "done" && selectedIds.includes(task.id));
 
-    setDeletingId(task.id);
-    // Gỡ khỏi UI ngay — API xóa có thể mất vài giây vì cascade task/báo cáo.
-    startTransition(() => {
-      addOptimisticTask({ task, visible: false, insert: false });
-    });
-    setTaskPage((previous) => ({
-      items: (previous?.items ?? []).filter((item) => item.id !== task.id),
-      total: Math.max(0, (previous?.total ?? 0) - 1),
-    }));
-    setDependencyTasks((previous) => (previous ?? []).filter((item) => item.id !== task.id));
-    setSelectedIds((current) => current.filter((id) => id !== task.id));
+  async function deleteTasks(tasks: WorkTask[]) {
+    if (readOnly || deleteInProgress.current || tasks.length === 0) return;
+    deleteInProgress.current = true;
 
     try {
-      const deleted = await taskService.deleteTask(task.id);
-      if (!deleted) throw new Error("Công việc không tồn tại hoặc đã được xóa trước đó.");
+      const subject = tasks.length === 1 ? `công việc “${tasks[0].title}”` : `${tasks.length} công việc`;
+      const confirmed = await confirm({
+        title: `Xóa ${subject}?`,
+        description: "Các công việc được chọn và các Task trực thuộc sẽ bị xóa. Hành động này không thể hoàn tác.",
+        confirmLabel: "Xác nhận xóa",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+
+      const deletedIds = new Set<string>();
+      const failures: string[] = [];
+      for (const task of tasks) {
+        setDeletingId(task.id);
+        try {
+          const deleted = await taskService.deleteTask(task.id);
+          if (!deleted) throw new Error("Công việc không tồn tại hoặc đã được xóa trước đó.");
+          deletedIds.add(task.id);
+        } catch (error) {
+          failures.push(`${task.title} — ${getErrorMessage(error, "Không thể xóa công việc.")}`);
+        }
+      }
+
+      if (deletedIds.size > 0) {
+        setTaskPage((previous) => ({
+          items: (previous?.items ?? []).filter((item) => !deletedIds.has(item.id)),
+          total: Math.max(0, (previous?.total ?? 0) - deletedIds.size),
+        }));
+        setDependencyTasks((previous) => (previous ?? []).filter((item) => !deletedIds.has(item.id)));
+        setSelectedIds((current) => current.filter((id) => !deletedIds.has(id)));
+      }
       cache.invalidate(CACHE_RESOURCE.tasksList, listKey);
       cache.invalidate(CACHE_RESOURCE.directoryTasks, dependencyKey);
       router.refresh();
-      notify({ type: "success", title: "Đã xóa công việc", description: `Công việc “${task.title}” đã được xóa.` });
-    } catch (deleteError) {
-      cache.invalidate(CACHE_RESOURCE.tasksList);
-      cache.invalidate(CACHE_RESOURCE.directoryTasks);
-      await refreshTasks();
+
       notify({
-        type: "error",
-        title: "Xóa công việc thất bại",
-        description: getErrorMessage(deleteError, "Không thể xóa công việc. Vui lòng thử lại."),
+        type: failures.length > 0 ? "error" : "success",
+        title: failures.length > 0
+          ? `Đã xóa ${deletedIds.size}/${tasks.length} công việc`
+          : `Đã xóa ${deletedIds.size} công việc`,
+        description: failures.length > 0 ? failures.join("\n") : undefined,
       });
+      if (failures.length > 0) await refreshTasks();
     } finally {
       setDeletingId(null);
+      deleteInProgress.current = false;
     }
+  }
+
+  function handleDelete(task: WorkTask) {
+    return deleteTasks([task]);
   }
 
   function saveTask(input: WorkTaskInput, idempotencyKey?: string): Promise<WorkTask> {
@@ -494,6 +512,12 @@ export function TaskListClient({
         </button>
 
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {!readOnly && viewMode === "table" && selectedTasks.length > 0 && (
+            <Button size="sm" variant="danger" className="whitespace-nowrap" disabled={Boolean(deletingId)} onClick={() => void deleteTasks(selectedTasks)}>
+              <Trash2 className="h-4 w-4" />
+              {deletingId ? "Đang xóa..." : `Xóa đã chọn (${selectedTasks.length})`}
+            </Button>
+          )}
           {!readOnly && <Button size="sm" className="whitespace-nowrap px-2.5" onClick={() => setFormModal({ mode: "create" })}>
             <Plus className="h-4 w-4" />
             Thêm mới

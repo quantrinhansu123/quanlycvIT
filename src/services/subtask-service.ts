@@ -165,6 +165,15 @@ export const subtaskService = {
     return apiClient.post<SubtaskTimeRecord[]>(`/subtasks/${id}/time-records`, { type, detailId, ...(at ? { at } : {}) });
   },
 
+  async startJournalSessions(
+    id: string,
+    detailIds: string[],
+    workContent: string,
+    range?: { at: string; endedAt: string },
+  ): Promise<SubtaskTimeRecord[]> {
+    return apiClient.post<SubtaskTimeRecord[]>(`/subtasks/${id}/time-records`, { type: "start", detailIds, workContent, ...range });
+  },
+
   async deleteSubtask(id: string): Promise<boolean> {
     return apiClient.delete<boolean>(`/subtasks/${id}`);
   },
