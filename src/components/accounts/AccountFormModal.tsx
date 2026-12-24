@@ -226,9 +226,17 @@ export function AccountFormModal({ account, departments, onClose, onSave }: Prop
               <Field label="Ngày sinh">
                 <input type="date" className={inputClass} value={form.birthDate ?? ""} onChange={(e) => set("birthDate", e.target.value)} />
               </Field>
-              <Field label="Địa chỉ">
-                <input className={inputClass} value={form.address ?? ""} onChange={(e) => set("address", e.target.value)} placeholder="Nhập địa chỉ" />
+              <Field label="Trạng thái">
+                <select className={inputClass} value={form.status} onChange={(e) => set("status", e.target.value as AccountInput["status"])}>
+                  <option value="active">Hoạt động</option>
+                  <option value="inactive">Đã khóa</option>
+                </select>
               </Field>
+              <div className="sm:col-span-2">
+                <Field label="Địa chỉ">
+                  <input className={inputClass} value={form.address ?? ""} onChange={(e) => set("address", e.target.value)} placeholder="Nhập địa chỉ" />
+                </Field>
+              </div>
             </div>
           </section>}
 
@@ -262,12 +270,6 @@ export function AccountFormModal({ account, departments, onClose, onSave }: Prop
                   <option value="member">Nhân viên</option>
                   <option value="manager">Quản lý</option>
                   <option value="admin">Quản trị</option>
-                </select>
-              </Field>
-              <Field label="Trạng thái">
-                <select className={inputClass} value={form.status} onChange={(e) => set("status", e.target.value as AccountInput["status"])}>
-                  <option value="active">Hoạt động</option>
-                  <option value="inactive">Đã khóa</option>
                 </select>
               </Field>
               <Field label="Ngày vào làm">

@@ -5,7 +5,7 @@ const cloudinaryCloudName = process.env.CLOUDINARY_CLOUD_NAME;
 // Tài khoản Cloudinary cũ vẫn còn ảnh đại diện trong dữ liệu; cho phép cả hai
 // để next/image không làm sập trang khi gặp URL cũ.
 const cloudinaryCloudNames = Array.from(
-  new Set([cloudinaryCloudName, "ndnaevkf"].filter((name): name is string => Boolean(name)))
+  new Set([cloudinaryCloudName, "ndnaevkf", "deyeh3h7o"].filter((name): name is string => Boolean(name)))
 );
 
 const nextConfig: NextConfig = {
